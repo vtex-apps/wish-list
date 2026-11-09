@@ -10,6 +10,7 @@ using Newtonsoft.Json.Linq;
 using Vtex.Api.Context;
 using Vtex.Api.Services;
 using WishList.Data;
+using WishList.Exporting;
 using WishList.Services;
 using Xunit;
 
@@ -106,7 +107,7 @@ namespace WishList.Tests
             var io = new Mock<IIOServiceContext>();
             io.SetupGet(c => c.Vtex).Returns(vtex.Object);
 
-            return new WishListRepository(env.Object, accessor.Object, clientFactory.Object, io.Object);
+            return new WishListRepository(env.Object, accessor.Object, clientFactory.Object, io.Object, Mock.Of<IWishListExportCoordinator>());
         }
 
         private static string ReformattedCurrentSchema()

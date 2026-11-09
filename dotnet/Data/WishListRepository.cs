@@ -7,7 +7,9 @@
     using System.Net;
     using System.Net.Http;
     using System.Text;
+    using System.Threading;
     using System.Threading.Tasks;
+    using WishList.Exporting;
     using WishList.Models;
     using WishList.Services;
     using Microsoft.AspNetCore.Http;
@@ -31,20 +33,9 @@
         private static readonly TimeSpan SchemaFailureTtl = TimeSpan.FromMinutes(1);
         // Kept short because the check runs inside a shopper request
         internal static TimeSpan[] SchemaRetryDelays = { TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(400) };
-        private static string _tokenResponse;
-        public static string tokenResponse 
-        {
-            get
-            {
-                return _tokenResponse;
-            }
-            set
-            {
-                _tokenResponse = value;
-            }
-        }
+        private readonly IWishListExportCoordinator _exportCoordinator;
 
-        public WishListRepository(IVtexEnvironmentVariableProvider environmentVariableProvider, IHttpContextAccessor httpContextAccessor, IHttpClientFactory clientFactory, IIOServiceContext context)
+        public WishListRepository(IVtexEnvironmentVariableProvider environmentVariableProvider, IHttpContextAccessor httpContextAccessor, IHttpClientFactory clientFactory, IIOServiceContext context, IWishListExportCoordinator exportCoordinator)
         {
             this._environmentVariableProvider = environmentVariableProvider ??
                                                 throw new ArgumentNullException(nameof(environmentVariableProvider));
@@ -57,6 +48,9 @@
 
             this._context = context ??
                                throw new ArgumentNullException(nameof(context));
+
+            this._exportCoordinator = exportCoordinator ??
+                               throw new ArgumentNullException(nameof(exportCoordinator));
 
             this._applicationName =
                 $"{this._environmentVariableProvider.ApplicationVendor}.{this._environmentVariableProvider.ApplicationName}";
@@ -221,7 +215,7 @@
         /// Makes sure the account schema matches <see cref="WishListConstants.SCHEMA_JSON"/>.
         /// The result is cached per account, so Master Data is only checked once per TTL on each pod.
         /// </summary>
-        public async Task VerifySchema()
+        public async Task VerifySchema(CancellationToken cancellationToken = default)
         {
             string account = this._httpContextAccessor.HttpContext.Request.Headers[WishListConstants.VTEX_ACCOUNT_HEADER_NAME].ToString();
             if (_schemaCheckedUntil.TryGetValue(account, out DateTime checkedUntil) && checkedUntil > DateTime.UtcNow)
@@ -232,7 +226,11 @@
             SchemaCheckResult result = SchemaCheckResult.TransientFailure;
             try
             {
-                result = await this.EnsureSchema(account);
+                result = await this.EnsureSchema(account, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -324,9 +322,9 @@
             return true;
         }
 
-        private async Task<SchemaCheckResult> EnsureSchema(string account)
+        private async Task<SchemaCheckResult> EnsureSchema(string account, CancellationToken cancellationToken)
         {
-            HttpResponseMessage response = await this.SendSchemaRequest(HttpMethod.Get, account);
+            HttpResponseMessage response = await this.SendSchemaRequest(HttpMethod.Get, account, cancellationToken: cancellationToken);
             string responseContent = await response.Content.ReadAsStringAsync();
             if (response.IsSuccessStatusCode)
             {
@@ -353,10 +351,10 @@
             {
                 if (attempt > 0)
                 {
-                    await Task.Delay(SchemaRetryDelays[attempt - 1]);
+                    await Task.Delay(SchemaRetryDelays[attempt - 1], cancellationToken);
                 }
 
-                response = await this.SendSchemaRequest(HttpMethod.Put, account, WishListConstants.SCHEMA_JSON);
+                response = await this.SendSchemaRequest(HttpMethod.Put, account, WishListConstants.SCHEMA_JSON, cancellationToken);
                 putStatusCode = response.StatusCode;
                 if (response.IsSuccessStatusCode || putStatusCode == HttpStatusCode.NotModified || !IsRetryableStatus(putStatusCode))
                 {
@@ -375,7 +373,7 @@
                 return IsRetryableStatus(putStatusCode) ? SchemaCheckResult.TransientFailure : SchemaCheckResult.PermanentFailure;
             }
 
-            response = await this.SendSchemaRequest(HttpMethod.Get, account);
+            response = await this.SendSchemaRequest(HttpMethod.Get, account, cancellationToken: cancellationToken);
             responseContent = await response.Content.ReadAsStringAsync();
             if (response.IsSuccessStatusCode && IsSchemaUpToDate(responseContent))
             {
@@ -396,7 +394,7 @@
                 || (int)statusCode >= 500;
         }
 
-        private async Task<HttpResponseMessage> SendSchemaRequest(HttpMethod method, string account, string content = null)
+        private async Task<HttpResponseMessage> SendSchemaRequest(HttpMethod method, string account, string content = null, CancellationToken cancellationToken = default)
         {
             var request = new HttpRequestMessage
             {
@@ -418,43 +416,7 @@
             }
 
             var client = _clientFactory.CreateClient();
-            return await client.SendAsync(request);
-        }
-
-        private async Task<string> FirstScroll()
-        {
-            string responseContent = string.Empty;
-            try
-            {
-
-                var client = _clientFactory.CreateClient();
-                var request = new HttpRequestMessage
-                {
-                    Method = HttpMethod.Get,
-                    RequestUri = new Uri($"http://{this._httpContextAccessor.HttpContext.Request.Headers[WishListConstants.VTEX_ACCOUNT_HEADER_NAME]}.vtexcommercestable.com.br/api/dataentities/{WishListConstants.DATA_ENTITY}/scroll?_size=200&_fields=email,ListItemsWrapper")
-                };
-
-                string authToken = this._httpContextAccessor.HttpContext.Request.Headers[WishListConstants.HEADER_VTEX_CREDENTIAL];
-
-                if (authToken != null)
-                {
-                    request.Headers.Add(WishListConstants.AUTHORIZATION_HEADER_NAME, authToken);
-                    request.Headers.Add(WishListConstants.VtexIdCookie, authToken);
-                    request.Headers.Add(WishListConstants.PROXY_AUTHORIZATION_HEADER_NAME, authToken);
-                }
-                request.Headers.Add("Cache-Control", "no-cache");
-                var response = await client.SendAsync(request);
-                
-                tokenResponse = response.Headers.GetValues("X-VTEX-MD-TOKEN").FirstOrDefault();
-
-                responseContent = await response.Content.ReadAsStringAsync();
-            }
-            catch (Exception ex)
-            {
-                _context.Vtex.Logger.Error("First Scroll to Get The Lists", null, "Error: ", ex);
-            }
-
-            return responseContent;
+            return await client.SendAsync(request, cancellationToken);
         }
 
         private async Task<string> CountList()
@@ -489,38 +451,6 @@
             return countList;
         }
 
-        private async Task<string> SubScroll()
-        {
-            string responseContent = string.Empty;
-            try
-            {
-                var client = _clientFactory.CreateClient();
-                var request = new HttpRequestMessage
-                {
-                    Method = HttpMethod.Get,
-                    RequestUri = new Uri($"http://{this._httpContextAccessor.HttpContext.Request.Headers[WishListConstants.VTEX_ACCOUNT_HEADER_NAME]}.vtexcommercestable.com.br/api/dataentities/{WishListConstants.DATA_ENTITY}/scroll?_token={tokenResponse}")
-                };
-
-                string authToken = this._httpContextAccessor.HttpContext.Request.Headers[WishListConstants.HEADER_VTEX_CREDENTIAL];
-                if (authToken != null)
-                {
-                    request.Headers.Add(WishListConstants.AUTHORIZATION_HEADER_NAME, authToken);
-                    request.Headers.Add(WishListConstants.VtexIdCookie, authToken);
-                    request.Headers.Add(WishListConstants.PROXY_AUTHORIZATION_HEADER_NAME, authToken);
-                }
-                request.Headers.Add("Cache-Control", "no-cache");
-                var response = await client.SendAsync(request);
-
-                responseContent = await response.Content.ReadAsStringAsync();
-            }
-            catch (Exception ex)
-            {
-                _context.Vtex.Logger.Error("Sub Scrolls to Get The ListsMerchantDefinedData", null, "Error: ", ex);
-            }
-
-            return responseContent;
-        }
-
         public async Task<int> GetListsSize() {
 
             await this.VerifySchema();
@@ -532,114 +462,15 @@
             return Int32.Parse(subs[1]);
         }
 
-        public async Task<WishListsWrapper> GetAllLists()
+        public async Task<WishListsWrapper> GetAllLists(CancellationToken cancellationToken = default)
         {
-            await this.VerifySchema();
-            var i = 0;
-            var status = true;
-            JArray searchResult = new JArray();
-
-            while (status)
-            {
-                if( i == 0)
-                {
-                    var res = await FirstScroll();
-                    JArray resArray = JArray.Parse(res);
-                    searchResult.Merge(resArray);
-                }
-                else
-                {
-                    var res = await SubScroll();
-                    JArray resArray = JArray.Parse(res);
-                    if (resArray.Count < 200) 
-                    {
-                        status = false;
-                    }
-                    searchResult.Merge(resArray);
-                }
-                i++;
-            }
-            
-            WishListsWrapper wishListsWrapper = new WishListsWrapper();
-            wishListsWrapper.WishLists = new List<WishListWrapper>();
-            WishListWrapper responseListWrapper = new WishListWrapper();
-
-            try
-            {
-                for (int l = 0; l < searchResult.Count; l++)
-                {
-                    JToken listWrapper = searchResult[l];
-                    if (listWrapper != null)
-                    {
-                        responseListWrapper = JsonConvert.DeserializeObject<WishListWrapper>(listWrapper.ToString());
-                        if (responseListWrapper != null)
-                        {
-                            wishListsWrapper.WishLists.Add(responseListWrapper);
-                        }
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                _context.Vtex.Logger.Error("GetAllLists", null, "Error getting lists", ex);
-            }
-
-            return wishListsWrapper;
+            // Schema verification runs inside the export gate so a rejected export never touches Master Data.
+            return await _exportCoordinator.ExportAllAsync(this.VerifySchema, cancellationToken);
         }
 
-        public async Task<WishListsWrapper> GetAllListsPaged(int pageList)
+        public async Task<WishListsWrapper> GetAllListsPaged(int pageList, CancellationToken cancellationToken = default)
         {
-            await this.VerifySchema();
-            var i = 0;
-            var status = true;
-            JArray searchResult = new JArray();
-
-            while (status)
-            {
-                if( i == 0)
-                {
-                    var res = await FirstScroll();
-                    JArray resArray = JArray.Parse(res);
-                    searchResult.Merge(resArray);
-                }
-                else
-                {
-                    var res = await SubScroll();
-                    JArray resArray = JArray.Parse(res);
-                    if (resArray.Count < 200) 
-                    {
-                        status = false;
-                    }
-                    searchResult.Merge(resArray);
-                }
-                i++;
-            }
-            
-            WishListsWrapper wishListsWrapper = new WishListsWrapper();
-            wishListsWrapper.WishLists = new List<WishListWrapper>();
-            WishListWrapper responseListWrapper = new WishListWrapper();
-
-            try
-            {
-                for (int l = (pageList - 1) * 5000; l < pageList * 5000; l++)
-                {
-                    JToken listWrapper = searchResult[l];
-                    if (listWrapper != null)
-                    {
-                        responseListWrapper = JsonConvert.DeserializeObject<WishListWrapper>(listWrapper.ToString());
-                        if (responseListWrapper != null)
-                        {
-                            wishListsWrapper.WishLists.Add(responseListWrapper);
-                        }
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                _context.Vtex.Logger.Error("GetAllLists", null, "Error getting lists", ex);
-            }
-
-            return wishListsWrapper;
+            return await _exportCoordinator.ExportPageAsync(pageList, this.VerifySchema, cancellationToken);
         }
     }
 }

@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Threading;
 using System.Threading.Tasks;
 using GraphQL;
 using GraphQL.Types;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
 using Vtex.Api.Context;
@@ -63,9 +65,9 @@ namespace WishList.Tests
                 .ReturnsAsync(1);
             service.Setup(s => s.RemoveItem(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>())).ReturnsAsync(true);
             service.Setup(s => s.GetListSizeBase()).ReturnsAsync(2);
-            service.Setup(s => s.ExportAllWishLists())
+            service.Setup(s => s.ExportAllWishLists(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new WishListsWrapper { WishLists = new List<WishListWrapper>() });
-            service.Setup(s => s.ExportAllWishListsPaged(It.IsAny<int>()))
+            service.Setup(s => s.ExportAllWishListsPaged(It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new WishListsWrapper { WishLists = new List<WishListWrapper>() });
             return service;
         }
@@ -103,8 +105,8 @@ namespace WishList.Tests
             service.Verify(s => s.SaveItem(It.IsAny<ListItem>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool?>()), Times.Never);
             service.Verify(s => s.RemoveItem(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
             service.Verify(s => s.GetListSizeBase(), Times.Never);
-            service.Verify(s => s.ExportAllWishLists(), Times.Never);
-            service.Verify(s => s.ExportAllWishListsPaged(It.IsAny<int>()), Times.Never);
+            service.Verify(s => s.ExportAllWishLists(It.IsAny<CancellationToken>()), Times.Never);
+            service.Verify(s => s.ExportAllWishListsPaged(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
         /// <summary>
@@ -132,10 +134,10 @@ namespace WishList.Tests
                     service.Verify(s => s.GetListSizeBase(), Times.Once);
                     break;
                 case "exportList":
-                    service.Verify(s => s.ExportAllWishLists(), Times.Once);
+                    service.Verify(s => s.ExportAllWishLists(It.IsAny<CancellationToken>()), Times.Once);
                     break;
                 case "exportListPaged":
-                    service.Verify(s => s.ExportAllWishListsPaged(It.IsAny<int>()), Times.Once);
+                    service.Verify(s => s.ExportAllWishListsPaged(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
                     break;
                 default:
                     throw new ArgumentException($"No data method mapped for {field}");
@@ -303,7 +305,7 @@ namespace WishList.Tests
             IActionResult result = await controller.ExportAllLists();
 
             Assert.Equal((int)denied, Assert.IsType<StatusCodeResult>(result).StatusCode);
-            repository.Verify(r => r.GetAllLists(), Times.Never);
+            repository.Verify(r => r.GetAllLists(It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [Fact]
@@ -311,13 +313,16 @@ namespace WishList.Tests
         {
             var service = CreateService(HttpStatusCode.Forbidden, HttpStatusCode.OK);
             var repository = new Mock<IWishListRepository>();
-            repository.Setup(r => r.GetAllLists()).ReturnsAsync(new WishListsWrapper { WishLists = new List<WishListWrapper>() });
-            var controller = new RoutesController(new Mock<IIOServiceContext>().Object, repository.Object, service.Object);
+            repository.Setup(r => r.GetAllLists(It.IsAny<CancellationToken>())).ReturnsAsync(new WishListsWrapper { WishLists = new List<WishListWrapper>() });
+            var controller = new RoutesController(new Mock<IIOServiceContext>().Object, repository.Object, service.Object)
+            {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+            };
 
             IActionResult result = await controller.ExportAllLists();
 
             Assert.IsType<JsonResult>(result);
-            repository.Verify(r => r.GetAllLists(), Times.Once);
+            repository.Verify(r => r.GetAllLists(It.IsAny<CancellationToken>()), Times.Once);
         }
     }
 }
