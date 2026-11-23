@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Security
+
+- The `wishlist` Master Data schema has no public fields: `publicRead`, `publicWrite` and `publicFilter` are empty and `allowGetAll` is off. The app reads and writes the entity with its own token, so the storefront does not need anonymous access. The schema is account-wide: the first request that reaches Master Data through this version on any workspace, including a non-master one, applies it (each pod verifies once per hour), and creates it with no public fields when it is missing. The schema is the same as on the 1.x line.
+
+### Changed
+
+- **Breaking behaviour:** themes, mobile apps, scripts or other apps that read or write the `wishlist` Master Data entity directly with `_schema=wishlist`, without authentication or with a shopper (storefront) token, receive `403`. They must use this app's GraphQL API, or call Master Data from a backend with an app key/token that has Master Data permissions. The app's own reads and writes are not affected.
+- Rolling back the app does not make the schema public again; an account that needs the previous schema must have it restored with a manual schema `PUT`. Rolling back to 0.3.0 is safe: it leaves a more private schema as is. Rolling back to 0.2.3 or older is not: it cannot change the schema (it lacks the `POWER_USER_DS` policy), but it removes the authorization fix.
+- Before the rollout, check that no 1.x version without the authorization fix (1.20.1, 1.19.5 or older, which run the 1.19.4 code) is installed or linked on any workspace of the target accounts, and do not keep one after the upgrade: it applies its public schema whenever the stored schema differs, which makes `email`, `ListItemsWrapper` and `id` public again if Master Data accepts the `PUT`.
+
 ## [0.3.0] - 2026-11-24
 
 ### Security
