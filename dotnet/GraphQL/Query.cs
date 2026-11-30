@@ -272,7 +272,7 @@ namespace WishList.GraphQL
                  "listSize",
                  resolve: async context =>
                  {
-                     HttpStatusCode accessStatus = await wishListService.EnsureAdmin();
+                     HttpStatusCode accessStatus = await wishListService.EnsureExportAccess();
                      if (accessStatus != HttpStatusCode.OK)
                      {
                          context.Errors.Add(new ExecutionError(accessStatus.ToString())
@@ -293,7 +293,7 @@ namespace WishList.GraphQL
                  "exportList",
                  resolve: async context =>
                  {
-                     HttpStatusCode accessStatus = await wishListService.EnsureAdmin();
+                     HttpStatusCode accessStatus = await wishListService.EnsureExportAccess();
                      if (accessStatus != HttpStatusCode.OK)
                      {
                          context.Errors.Add(new ExecutionError(accessStatus.ToString())
@@ -316,7 +316,7 @@ namespace WishList.GraphQL
                  ),
                  resolve: async context =>
                  {
-                     HttpStatusCode accessStatus = await wishListService.EnsureAdmin();
+                     HttpStatusCode accessStatus = await wishListService.EnsureExportAccess();
                      if (accessStatus != HttpStatusCode.OK)
                      {
                          context.Errors.Add(new ExecutionError(accessStatus.ToString())
