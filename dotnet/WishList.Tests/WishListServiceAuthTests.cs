@@ -152,6 +152,66 @@ namespace WishList.Tests
         }
 
         [Fact]
+        public async Task Export_WithResourceGranted_IsAllowedAndAsksLicenseManagerForTheResource()
+        {
+            var scenario = AdminScenario();
+            var service = CreateService(scenario, AdminToken, null);
+
+            Assert.Equal(HttpStatusCode.OK, await service.EnsureExportAccess());
+
+            Assert.Equal(
+                $"http://{Account}.vtexcommercestable.com.br/api/license-manager/pvt/accounts/{Account}/products/147/logins/admin-login/resources/storefront.wish-list.export/granted",
+                scenario.LastGrantedRequest.RequestUri.ToString());
+            Assert.Equal("test-credential", scenario.LastGrantedRequest.Headers.GetValues(WishListConstants.PROXY_AUTHORIZATION_HEADER_NAME).Single());
+            Assert.Equal(AdminToken, scenario.LastGrantedRequest.Headers.GetValues(WishListConstants.VtexIdCookie).Single());
+        }
+
+        [Fact]
+        public async Task Export_WithoutResource_IsForbidden()
+        {
+            var scenario = AdminScenario();
+            scenario.GrantedBody = "false";
+            var service = CreateService(scenario, AdminToken, null);
+
+            Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureExportAccess());
+        }
+
+        [Fact]
+        public async Task Export_WhenLicenseManagerFails_IsDenied()
+        {
+            var scenario = AdminScenario();
+            scenario.GrantedStatus = HttpStatusCode.InternalServerError;
+            var service = CreateService(scenario, AdminToken, null);
+
+            Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureExportAccess());
+        }
+
+        [Fact]
+        public async Task Export_WithInvalidToken_IsUnauthorized()
+        {
+            var service = CreateService(new Scenario(), "unknown-token", null);
+
+            Assert.Equal(HttpStatusCode.Unauthorized, await service.EnsureExportAccess());
+        }
+
+        [Fact]
+        public async Task Export_WithShopperTokenInHeader_IsForbidden()
+        {
+            var scenario = ShopperScenario();
+            var service = CreateService(scenario, null, null, StoreToken);
+
+            Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureExportAccess());
+        }
+
+        [Fact]
+        public async Task Export_WithTokenInVtexIdclientAutCookieHeader_IsAllowed()
+        {
+            var service = CreateService(AdminScenario(), null, null, AdminToken);
+
+            Assert.Equal(HttpStatusCode.OK, await service.EnsureExportAccess());
+        }
+
+        [Fact]
         public async Task Admin_WhenLicenseManagerFails_IsDenied()
         {
             var scenario = AdminScenario();

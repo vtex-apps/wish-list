@@ -27,6 +27,9 @@ namespace WishList.Services
         // resolves the caller once instead of once per field.
         private const string ShopperItemKey = "WishList.Requester.Shopper";
         private const string AdminItemKey = "WishList.Requester.Admin";
+        private const string ExportItemKey = "WishList.Requester.Export";
+        public const string ExportProductCode = "147";
+        public const string ExportResourceKey = "storefront.wish-list.export";
 
         public WishListService(IWishListRepository wishListRepository, IHttpContextAccessor httpContextAccessor, IHttpClientFactory clientFactory, IIOServiceContext context)
         {
@@ -257,17 +260,36 @@ namespace WishList.Services
             return string.IsNullOrEmpty(credential) ? null : credential;
         }
 
-        private async Task<bool> IsUserLoginGrantedInLicenseManagerAsync(string account, string userId, string userToken)
+        private Task<bool> IsUserLoginGrantedInLicenseManagerAsync(string account, string userId, string userToken)
         {
             if (string.IsNullOrWhiteSpace(account) || string.IsNullOrWhiteSpace(userId))
             {
-                return false;
+                return Task.FromResult(false);
             }
 
+            return IsGrantedInLicenseManagerAsync(
+                $"http://{account}.vtexcommercestable.com.br/api/pvt/accounts/{account}/logins/{Uri.EscapeDataString(userId)}/granted",
+                userToken);
+        }
+
+        private Task<bool> IsExportResourceGrantedAsync(string account, string userId, string userToken)
+        {
+            if (string.IsNullOrWhiteSpace(account) || string.IsNullOrWhiteSpace(userId))
+            {
+                return Task.FromResult(false);
+            }
+
+            return IsGrantedInLicenseManagerAsync(
+                $"http://{account}.vtexcommercestable.com.br/api/license-manager/pvt/accounts/{account}/products/{ExportProductCode}/logins/{Uri.EscapeDataString(userId)}/resources/{ExportResourceKey}/granted",
+                userToken);
+        }
+
+        private async Task<bool> IsGrantedInLicenseManagerAsync(string url, string userToken)
+        {
             var grantedRequest = new HttpRequestMessage
             {
                 Method = HttpMethod.Get,
-                RequestUri = new Uri($"http://{account}.vtexcommercestable.com.br/api/pvt/accounts/{account}/logins/{Uri.EscapeDataString(userId)}/granted")
+                RequestUri = new Uri(url)
             };
 
             // Proxy-Authorization carries the app credential, which the IO outbound proxy authorizes the call against.
@@ -328,10 +350,19 @@ namespace WishList.Services
         /// </summary>
         private Task<(bool Validated, bool Granted)> CheckAdminAsync()
         {
-            return MemoizePerRequest(AdminItemKey, ResolveAdminAsync);
+            return MemoizePerRequest(AdminItemKey, () => ResolveAdminAsync(IsUserLoginGrantedInLicenseManagerAsync));
         }
 
-        private async Task<(bool Validated, bool Granted)> ResolveAdminAsync()
+        /// <summary>
+        /// Same candidates as <see cref="CheckAdminAsync"/>, but the grant is the export resource
+        /// (storefront.wish-list.export) instead of the account level login grant.
+        /// </summary>
+        private Task<(bool Validated, bool Granted)> CheckExportAsync()
+        {
+            return MemoizePerRequest(ExportItemKey, () => ResolveAdminAsync(IsExportResourceGrantedAsync));
+        }
+
+        private async Task<(bool Validated, bool Granted)> ResolveAdminAsync(Func<string, string, string, Task<bool>> grantCheck)
         {
             string headerToken = this._httpContextAccessor.HttpContext.Request.Headers[WishListConstants.VtexIdCookie];
             string[] candidateTokens = { _context.Vtex.AdminUserAuthToken, headerToken };
@@ -339,7 +370,7 @@ namespace WishList.Services
             bool validated = false;
             foreach (string token in candidateTokens.Where(t => !string.IsNullOrWhiteSpace(t)).Distinct())
             {
-                (bool tokenValidated, bool tokenGranted) = await CheckAdminTokenAsync(token);
+                (bool tokenValidated, bool tokenGranted) = await CheckAdminTokenAsync(token, grantCheck);
                 validated = validated || tokenValidated;
                 if (tokenGranted)
                 {
@@ -350,7 +381,7 @@ namespace WishList.Services
             return (validated, false);
         }
 
-        private async Task<(bool Validated, bool Granted)> CheckAdminTokenAsync(string token)
+        private async Task<(bool Validated, bool Granted)> CheckAdminTokenAsync(string token, Func<string, string, string, Task<bool>> grantCheck)
         {
             ValidatedUser admin = await ValidateUserToken(token);
             if (admin == null
@@ -360,7 +391,7 @@ namespace WishList.Services
                 return (false, false);
             }
 
-            bool granted = await IsUserLoginGrantedInLicenseManagerAsync(this.GetAccount(), admin.Id, token);
+            bool granted = await grantCheck(this.GetAccount(), admin.Id, token);
 
             return (true, granted);
         }
@@ -401,6 +432,32 @@ namespace WishList.Services
             }
 
             _context.Vtex.Logger.Warn("EnsureAdmin", null, "Access denied: admin permission required.");
+
+            return HttpStatusCode.Forbidden;
+        }
+
+        public async Task<HttpStatusCode> EnsureExportAccess()
+        {
+            try
+            {
+                (bool validated, bool granted) = await CheckExportAsync();
+                if (granted)
+                {
+                    return HttpStatusCode.OK;
+                }
+
+                if (!validated)
+                {
+                    return HttpStatusCode.Unauthorized;
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Vtex.Logger.Error("EnsureExportAccess", null, "Error resolving export access", ex);
+                return HttpStatusCode.Unauthorized;
+            }
+
+            _context.Vtex.Logger.Warn("EnsureExportAccess", null, $"Access denied: resource {ExportResourceKey} required.");
 
             return HttpStatusCode.Forbidden;
         }
