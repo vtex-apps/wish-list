@@ -268,6 +268,7 @@ namespace WishList.Services
             }
 
             return IsGrantedInLicenseManagerAsync(
+                "IsUserLoginGrantedInLicenseManagerAsync",
                 $"http://{account}.vtexcommercestable.com.br/api/pvt/accounts/{account}/logins/{Uri.EscapeDataString(userId)}/granted",
                 userToken);
         }
@@ -280,11 +281,12 @@ namespace WishList.Services
             }
 
             return IsGrantedInLicenseManagerAsync(
+                "IsExportResourceGrantedAsync",
                 $"http://{account}.vtexcommercestable.com.br/api/license-manager/pvt/accounts/{account}/products/{ExportProductCode}/logins/{Uri.EscapeDataString(userId)}/resources/{ExportResourceKey}/granted",
                 userToken);
         }
 
-        private async Task<bool> IsGrantedInLicenseManagerAsync(string url, string userToken)
+        private async Task<bool> IsGrantedInLicenseManagerAsync(string checkName, string url, string userToken)
         {
             var grantedRequest = new HttpRequestMessage
             {
@@ -311,7 +313,7 @@ namespace WishList.Services
 
                 if (!grantedResponse.IsSuccessStatusCode)
                 {
-                    _context.Vtex.Logger.Warn("IsUserLoginGrantedInLicenseManagerAsync", null, $"License Manager grant check failed [{(int)grantedResponse.StatusCode}]");
+                    _context.Vtex.Logger.Warn(checkName, null, $"License Manager grant check failed [{(int)grantedResponse.StatusCode}]");
                     return false;
                 }
 
@@ -331,26 +333,27 @@ namespace WishList.Services
                 }
                 catch (JsonException)
                 {
-                    _context.Vtex.Logger.Warn("IsUserLoginGrantedInLicenseManagerAsync", null, "Unexpected License Manager granted response body.");
+                    _context.Vtex.Logger.Warn(checkName, null, "Unexpected License Manager granted response body.");
                     return false;
                 }
             }
             catch (Exception ex)
             {
-                _context.Vtex.Logger.Error("IsUserLoginGrantedInLicenseManagerAsync", null, "Error checking License Manager grant", ex);
+                _context.Vtex.Logger.Error(checkName, null, "Error checking License Manager grant", ex);
                 return false;
             }
         }
 
         /// <summary>
-        /// Checks the admin candidates: the admin cookie and the VtexIdclientAutCookie header (REST integrations).
+        /// Account level admin check (admin override on shopper operations). Candidates are the admin cookie and the
+        /// VtexIdclientAutCookie header (REST integrations).
         /// A token is only accepted after VTEX ID validation and the License Manager grant check.
         /// Validated is true when any candidate is a valid VTEX ID token, granted or not, so an ungranted
         /// caller gets Forbidden instead of Unauthorized.
         /// </summary>
         private Task<(bool Validated, bool Granted)> CheckAdminAsync()
         {
-            return MemoizePerRequest(AdminItemKey, () => ResolveAdminAsync(IsUserLoginGrantedInLicenseManagerAsync));
+            return MemoizePerRequest(AdminItemKey, () => ResolveCallerGrantAsync(IsUserLoginGrantedInLicenseManagerAsync));
         }
 
         /// <summary>
@@ -359,10 +362,14 @@ namespace WishList.Services
         /// </summary>
         private Task<(bool Validated, bool Granted)> CheckExportAsync()
         {
-            return MemoizePerRequest(ExportItemKey, () => ResolveAdminAsync(IsExportResourceGrantedAsync));
+            return MemoizePerRequest(ExportItemKey, () => ResolveCallerGrantAsync(IsExportResourceGrantedAsync));
         }
 
-        private async Task<(bool Validated, bool Granted)> ResolveAdminAsync(Func<string, string, string, Task<bool>> grantCheck)
+        /// <summary>
+        /// Shared by the admin and export checks: validates each candidate token in VTEX ID and runs the given
+        /// License Manager grant check for its login.
+        /// </summary>
+        private async Task<(bool Validated, bool Granted)> ResolveCallerGrantAsync(Func<string, string, string, Task<bool>> grantCheck)
         {
             string headerToken = this._httpContextAccessor.HttpContext.Request.Headers[WishListConstants.VtexIdCookie];
             string[] candidateTokens = { _context.Vtex.AdminUserAuthToken, headerToken };
@@ -370,7 +377,7 @@ namespace WishList.Services
             bool validated = false;
             foreach (string token in candidateTokens.Where(t => !string.IsNullOrWhiteSpace(t)).Distinct())
             {
-                (bool tokenValidated, bool tokenGranted) = await CheckAdminTokenAsync(token, grantCheck);
+                (bool tokenValidated, bool tokenGranted) = await CheckTokenGrantAsync(token, grantCheck);
                 validated = validated || tokenValidated;
                 if (tokenGranted)
                 {
@@ -381,7 +388,7 @@ namespace WishList.Services
             return (validated, false);
         }
 
-        private async Task<(bool Validated, bool Granted)> CheckAdminTokenAsync(string token, Func<string, string, string, Task<bool>> grantCheck)
+        private async Task<(bool Validated, bool Granted)> CheckTokenGrantAsync(string token, Func<string, string, string, Task<bool>> grantCheck)
         {
             ValidatedUser admin = await ValidateUserToken(token);
             if (admin == null
@@ -418,24 +425,6 @@ namespace WishList.Services
             }
         }
 
-        public async Task<HttpStatusCode> EnsureAdmin()
-        {
-            RequesterContext requester = await GetRequesterAsync();
-            if (requester.IsAdmin)
-            {
-                return HttpStatusCode.OK;
-            }
-
-            if (!requester.IsAuthenticated)
-            {
-                return HttpStatusCode.Unauthorized;
-            }
-
-            _context.Vtex.Logger.Warn("EnsureAdmin", null, "Access denied: admin permission required.");
-
-            return HttpStatusCode.Forbidden;
-        }
-
         public async Task<HttpStatusCode> EnsureExportAccess()
         {
             try
@@ -446,7 +435,8 @@ namespace WishList.Services
                     return HttpStatusCode.OK;
                 }
 
-                if (!validated)
+                // A logged-in shopper with no admin candidate is authenticated but not allowed: Forbidden, not Unauthorized
+                if (!validated && !(await GetShopperAsync()).IsAuthenticated)
                 {
                     return HttpStatusCode.Unauthorized;
                 }

@@ -117,7 +117,7 @@ namespace WishList.Tests
             var service = CreateService(AdminScenario(), AdminToken, null);
 
             Assert.Equal(HttpStatusCode.OK, await service.EnsureCanAccessShopper("someone@else.com"));
-            Assert.Equal(HttpStatusCode.OK, await service.EnsureAdmin());
+            Assert.Equal(HttpStatusCode.OK, await service.EnsureExportAccess());
         }
 
         [Fact]
@@ -126,7 +126,7 @@ namespace WishList.Tests
             var scenario = AdminScenario();
             var service = CreateService(scenario, AdminToken, null);
 
-            await service.EnsureAdmin();
+            await service.GetRequesterAsync();
 
             HttpRequestMessage granted = scenario.LastGrantedRequest;
             Assert.NotNull(granted);
@@ -148,7 +148,7 @@ namespace WishList.Tests
 
             Assert.False(requester.IsAdmin);
             Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureCanAccessShopper("someone@else.com"));
-            Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureAdmin());
+            Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureExportAccess());
         }
 
         [Fact]
@@ -164,6 +164,17 @@ namespace WishList.Tests
                 scenario.LastGrantedRequest.RequestUri.ToString());
             Assert.Equal("test-credential", scenario.LastGrantedRequest.Headers.GetValues(WishListConstants.PROXY_AUTHORIZATION_HEADER_NAME).Single());
             Assert.Equal(AdminToken, scenario.LastGrantedRequest.Headers.GetValues(WishListConstants.VtexIdCookie).Single());
+        }
+
+        [Fact]
+        public async Task Export_WithStoreTokenOnly_IsForbiddenAndNeverAsksLicenseManager()
+        {
+            // A logged-in shopper sends only VtexIdclientAutCookie_{account}: authenticated but not allowed
+            var scenario = ShopperScenario();
+            var service = CreateService(scenario, null, StoreToken);
+
+            Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureExportAccess());
+            Assert.Equal(0, scenario.GrantedCalls);
         }
 
         [Fact]
@@ -219,7 +230,7 @@ namespace WishList.Tests
             var service = CreateService(scenario, AdminToken, null);
 
             Assert.False((await service.GetRequesterAsync()).IsAdmin);
-            Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureAdmin());
+            Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureExportAccess());
         }
 
         [Fact]
@@ -230,7 +241,7 @@ namespace WishList.Tests
             var service = CreateService(scenario, AdminToken, null);
 
             Assert.False((await service.GetRequesterAsync()).IsAdmin);
-            Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureAdmin());
+            Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureExportAccess());
         }
 
         [Fact]
@@ -240,7 +251,7 @@ namespace WishList.Tests
             var service = CreateService(AdminScenario(), null, null, AdminToken);
 
             Assert.True((await service.GetRequesterAsync()).IsAdmin);
-            Assert.Equal(HttpStatusCode.OK, await service.EnsureAdmin());
+            Assert.Equal(HttpStatusCode.OK, await service.EnsureExportAccess());
         }
 
         [Fact]
@@ -250,7 +261,7 @@ namespace WishList.Tests
 
             Assert.False((await service.GetRequesterAsync()).IsAdmin);
             Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureCanAccessShopper("victim@test.com"));
-            Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureAdmin());
+            Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureExportAccess());
         }
 
         [Fact]
@@ -374,7 +385,7 @@ namespace WishList.Tests
         {
             var service = CreateService(ShopperScenario(), null, StoreToken);
 
-            Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureAdmin());
+            Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureExportAccess());
         }
 
         [Fact]
@@ -407,7 +418,7 @@ namespace WishList.Tests
             var service = CreateService(new Scenario(), null, null);
 
             Assert.Equal(HttpStatusCode.Unauthorized, await service.EnsureCanAccessShopper(ShopperEmail));
-            Assert.Equal(HttpStatusCode.Unauthorized, await service.EnsureAdmin());
+            Assert.Equal(HttpStatusCode.Unauthorized, await service.EnsureExportAccess());
         }
 
         [Fact]
@@ -416,7 +427,7 @@ namespace WishList.Tests
             var service = CreateService(new Scenario(), "bad-admin", "bad-store");
 
             Assert.Equal(HttpStatusCode.Unauthorized, await service.EnsureCanAccessShopper(ShopperEmail));
-            Assert.Equal(HttpStatusCode.Unauthorized, await service.EnsureAdmin());
+            Assert.Equal(HttpStatusCode.Unauthorized, await service.EnsureExportAccess());
         }
 
         [Fact]
@@ -432,7 +443,7 @@ namespace WishList.Tests
             Assert.False(requester.IsAdmin);
             Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureCanAccessShopper("victim@test.com"));
             Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureCanAccessShopper(ShopperEmail));
-            Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureAdmin());
+            Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureExportAccess());
         }
 
         [Fact]
@@ -463,7 +474,7 @@ namespace WishList.Tests
                 Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureCanAccessShopper("victim@test.com"));
             }
 
-            Assert.Equal(HttpStatusCode.Forbidden, await service.EnsureAdmin());
+            Assert.False((await service.GetRequesterAsync()).IsAdmin);
             // shopper token + header token, once each; one License Manager check
             Assert.Equal(2, scenario.ValidateCalls);
             Assert.Equal(1, scenario.GrantedCalls);

@@ -11,5 +11,6 @@
   "admin/wishlist.menu.label": "Wishlist",
   "admin/settings.title": "Wishlist Export",
   "admin/settings.download": "Download Wishlists",
+  "admin/settings.no-permission": "You do not have permission to export wish lists. Ask an administrator to grant the \"Export Wish Lists\" permission.",
   "admin/settings.page": "Page"
 }

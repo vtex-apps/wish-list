@@ -11,5 +11,6 @@
   "admin/wishlist.menu.label": "Lista de desejos",
   "admin/settings.title": "Exportar lista de desejos",
   "admin/settings.download": "Baixar lista de desejos",
+  "admin/settings.no-permission": "Você não tem permissão para exportar listas de desejos. Peça a um administrador para conceder a permissão \"Export Wish Lists\".",
   "admin/settings.page": "Página"
 }
