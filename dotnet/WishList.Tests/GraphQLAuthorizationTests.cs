@@ -52,7 +52,6 @@ namespace WishList.Tests
 
             var service = new Mock<IWishListService>();
             service.Setup(s => s.EnsureCanAccessShopper(It.IsAny<string>())).ReturnsAsync(shopperAccess);
-            service.Setup(s => s.EnsureAdmin()).ReturnsAsync(adminAccess);
             service.Setup(s => s.EnsureExportAccess()).ReturnsAsync(adminAccess);
             service.Setup(s => s.GetList(It.IsAny<string>(), It.IsAny<string>()))
                 .ReturnsAsync(new WishListWrapper { Id = "doc", ListItemsWrapper = lists });

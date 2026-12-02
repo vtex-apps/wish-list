@@ -7,7 +7,8 @@ import {
   PageHeader,
   ButtonWithIcon,
   IconDownload,
-  Dropdown
+  Dropdown,
+  Alert,
 } from 'vtex.styleguide'
 import XLSX from 'xlsx'
 
@@ -26,6 +27,9 @@ const WishlistAdmin: FC<any> = ({ intl }) => {
   const { loading } = state
 
   const downloadWishlist = (allWishlists: any) => {
+    // Apollo returns no data when the query is denied or fails
+    if (!Array.isArray(allWishlists)) return
+
     const header = ['Shopper ID', 'Product ID', 'SKU', 'Title']
     const data: any = []
 
@@ -59,19 +63,26 @@ const WishlistAdmin: FC<any> = ({ intl }) => {
     }
   }
 
-  const { data, loading: queryLoading } = useQuery(exportList, {
+  const { data, loading: queryLoading, error } = useQuery(exportList, {
     fetchPolicy: 'no-cache',
     variables: { pageList: 1 },
   })
 
-  const { data: dataSize, loading: queryLoadingSize } = useQuery(listSize, {
+  const { data: dataSize, loading: queryLoadingSize, error: errorSize } = useQuery(listSize, {
     fetchPolicy: 'no-cache'
   })   
 
-  const { data: dataPaged, loading: queryLoadingPaged, refetch } = useQuery(exportListPaged, {
+  const { data: dataPaged, loading: queryLoadingPaged, error: errorPaged, refetch } = useQuery(exportListPaged, {
     fetchPolicy: 'no-cache',
     variables: { pageList: selected1 },
   })
+
+  // Export needs the storefront.wish-list.export resource: the queries answer Forbidden or Unauthorized without it
+  const isDenied = [error, errorSize, errorPaged].some((e: any) =>
+    e?.graphQLErrors?.some((g: any) =>
+      ['Forbidden', 'Unauthorized'].includes(g?.extensions?.code)
+    )
+  )
 
   useEffect(() => {
      
@@ -134,6 +145,11 @@ const WishlistAdmin: FC<any> = ({ intl }) => {
       id: 'admin/settings.page',
       defaultMessage: 'Page',
     },
+    noPermission: {
+      id: 'admin/settings.no-permission',
+      defaultMessage:
+        'You do not have permission to export wish lists. Ask an administrator to grant the "Export Wish Lists" permission.',
+    },
   })
 
   const download = <IconDownload />
@@ -142,7 +158,13 @@ const WishlistAdmin: FC<any> = ({ intl }) => {
     <Layout
       pageHeader={<PageHeader title={intl.formatMessage(messages.title)} />}
     >
-      {isLongList ? 
+      {isDenied ? (
+        <PageBlock variation="full">
+          <Alert type="warning">
+            {intl.formatMessage(messages.noPermission)}
+          </Alert>
+        </PageBlock>
+      ) : isLongList ? 
         <PageBlock variation="full">
           <div className="w-100 mb4">
             <div className="w-30">
