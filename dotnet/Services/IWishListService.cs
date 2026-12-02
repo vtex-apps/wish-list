@@ -14,7 +14,7 @@ namespace WishList.Services
         Task<bool> RemoveItem(int itemId, string shopperId, string listName);
         Task<IList<ListItem>> LimitList(IList<ListItem> listItems, int from, int to);
         Task<RequesterContext> GetRequesterAsync();
-        Task<HttpStatusCode> EnsureAdmin();
+        Task<HttpStatusCode> EnsureExportAccess();
         Task<HttpStatusCode> EnsureCanAccessShopper(string shopperId);
         Task<ValidatedUser> ValidateUserToken(string token);
         Task<int> GetListSizeBase();
