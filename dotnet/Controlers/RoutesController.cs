@@ -28,7 +28,7 @@
 
         public async Task<IActionResult> ExportAllLists()
         {
-            HttpStatusCode accessStatus = await _wishListService.EnsureAdmin();
+            HttpStatusCode accessStatus = await _wishListService.EnsureExportAccess();
             if (accessStatus != HttpStatusCode.OK)
             {
                 return StatusCode((int)accessStatus);

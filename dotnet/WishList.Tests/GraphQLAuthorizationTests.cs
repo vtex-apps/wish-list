@@ -52,7 +52,7 @@ namespace WishList.Tests
 
             var service = new Mock<IWishListService>();
             service.Setup(s => s.EnsureCanAccessShopper(It.IsAny<string>())).ReturnsAsync(shopperAccess);
-            service.Setup(s => s.EnsureAdmin()).ReturnsAsync(adminAccess);
+            service.Setup(s => s.EnsureExportAccess()).ReturnsAsync(adminAccess);
             service.Setup(s => s.GetList(It.IsAny<string>(), It.IsAny<string>()))
                 .ReturnsAsync(new WishListWrapper { Id = "doc", ListItemsWrapper = lists });
             service.Setup(s => s.GetLists(It.IsAny<string>()))
@@ -177,7 +177,7 @@ namespace WishList.Tests
                 Assert.Equal(denied.ToString(), error.Code);
                 Assert.Null(FieldValue(result, field));
                 service.Verify(s => s.EnsureCanAccessShopper(ShopperId), Times.Once);
-                service.Verify(s => s.EnsureAdmin(), Times.Never);
+                service.Verify(s => s.EnsureExportAccess(), Times.Never);
                 VerifyNoDataAccess(service);
             }
         }
@@ -270,7 +270,7 @@ namespace WishList.Tests
                 ExecutionError error = Assert.Single(result.Errors);
                 Assert.Equal(denied.ToString(), error.Code);
                 Assert.Null(FieldValue(result, field));
-                service.Verify(s => s.EnsureAdmin(), Times.Once);
+                service.Verify(s => s.EnsureExportAccess(), Times.Once);
                 service.Verify(s => s.EnsureCanAccessShopper(It.IsAny<string>()), Times.Never);
                 VerifyNoDataAccess(service);
             }
@@ -286,7 +286,7 @@ namespace WishList.Tests
 
             Assert.True(result.Errors == null || result.Errors.Count == 0, result.Errors?.FirstOrDefault()?.Message);
             Assert.NotNull(FieldValue(result, field));
-            service.Verify(s => s.EnsureAdmin(), Times.Once);
+            service.Verify(s => s.EnsureExportAccess(), Times.Once);
             VerifyDataAccessedOnce(service, field);
         }
 

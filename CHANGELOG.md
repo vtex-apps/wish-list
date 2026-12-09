@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Security
+
+- `exportList`, `exportListPaged`, `listSize` and the `/_v/wishlist/export-lists` route now require the License Manager resource `storefront.wish-list.export` (product Storefront IO, id 147) instead of any admin login. Grant "Export Wish Lists" to the roles and integration logins that export wish lists. Admin access to a single shopper's list is unchanged.
+
 ### Changed
 
 - Set `maxReplicas` to 100 in `dotnet/service.json` to give the HPA headroom for Black Friday 2026.
