@@ -10,6 +10,7 @@
     using Newtonsoft.Json;
     using Vtex.Api.Context;
     using WishList.Data;
+    using WishList.Exporting;
     using WishList.Models;
     using WishList.Services;
 
@@ -34,9 +35,26 @@
                 return StatusCode((int)accessStatus);
             }
 
-            WishListsWrapper wishListsWrapper = await _wishListRepository.GetAllLists();
-            
-            return Json(wishListsWrapper);
+            try
+            {
+                WishListsWrapper wishListsWrapper = await _wishListRepository.GetAllLists(HttpContext.RequestAborted);
+                return Json(wishListsWrapper);
+            }
+            catch (WishListExportException exception)
+            {
+                var error = ExportErrorContract.From(exception);
+                if (exception is ExportBusyException)
+                {
+                    Response.Headers["Retry-After"] = "5";
+                }
+
+                return StatusCode(error.StatusCode, new
+                {
+                    code = error.Code,
+                    message = error.Message,
+                    retryable = error.Retryable
+                });
+            }
         }
     }
 }
