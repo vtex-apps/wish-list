@@ -77,5 +77,33 @@ namespace WishList.Tests.Api
 
             repository.Verify(value => value.GetAllLists(cts.Token), Times.Once);
         }
+
+        public static System.Collections.Generic.IEnumerable<object[]> ExportFailures()
+        {
+            yield return new object[] { new WishListExportException(ExportResultCode.MasterDataError, "down"), "EXPORT_MASTERDATA_ERROR", true };
+            yield return new object[] { new WishListExportException(ExportResultCode.InvalidResponse, "bad"), "EXPORT_INVALID_RESPONSE", false };
+            yield return new object[] { new ScrollNoProgressException(), "EXPORT_NO_PROGRESS", true };
+        }
+
+        [Theory]
+        [MemberData(nameof(ExportFailures))]
+        public async Task ExportFailureReturnsStructured502(WishListExportException failure, string code, bool retryable)
+        {
+            var repository = new Mock<IWishListRepository>();
+            repository
+                .Setup(value => value.GetAllLists(It.IsAny<CancellationToken>()))
+                .ThrowsAsync(failure);
+            var controller = Create(repository);
+
+            var result = await controller.ExportAllLists();
+
+            var response = Assert.IsType<ObjectResult>(result);
+            Assert.Equal(StatusCodes.Status502BadGateway, response.StatusCode);
+            Assert.False(controller.Response.Headers.ContainsKey("Retry-After"));
+            var body = Newtonsoft.Json.Linq.JObject.FromObject(response.Value);
+            Assert.Equal(code, (string)body["code"]);
+            Assert.Equal(retryable, (bool)body["retryable"]);
+            Assert.DoesNotContain(failure.Message, (string)body["message"]);
+        }
     }
 }

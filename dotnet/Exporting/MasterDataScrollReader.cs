@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Text;
@@ -30,10 +31,9 @@ namespace WishList.Exporting
 
         public async Task<ScrollStart> StartAsync(CancellationToken cancellationToken)
         {
-            using (var response = await SendAsync(BuildInitialUri(), cancellationToken))
+            var (response, body) = await FetchAsync(BuildInitialUri(), "initial scroll", cancellationToken);
+            using (response)
             {
-                /* Read before any validation so rejected responses still count their bytes in telemetry. */
-                var body = await response.Content.ReadAsStringAsync();
 
                 if (!response.IsSuccessStatusCode)
                 {
@@ -71,9 +71,9 @@ namespace WishList.Exporting
             ScrollSession session,
             CancellationToken cancellationToken)
         {
-            using (var response = await SendAsync(BuildNextUri(session.Token), cancellationToken))
+            var (response, body) = await FetchAsync(BuildNextUri(session.Token), "scroll", cancellationToken);
+            using (response)
             {
-                var body = await response.Content.ReadAsStringAsync();
 
                 if (!response.IsSuccessStatusCode)
                 {
@@ -101,6 +101,40 @@ namespace WishList.Exporting
         private Uri BuildNextUri(string token)
         {
             return new Uri($"{BaseUri()}?_token={Uri.EscapeDataString(token)}");
+        }
+
+        /// <summary>
+        /// Sends the request and reads the whole body, before any validation, so rejected responses
+        /// still count their bytes in telemetry. Network failures and HttpClient timeouts become a
+        /// <see cref="ExportResultCode.MasterDataError"/>; a cancelled request is rethrown as is.
+        /// </summary>
+        private async Task<(HttpResponseMessage Response, string Body)> FetchAsync(
+            Uri uri,
+            string stage,
+            CancellationToken cancellationToken)
+        {
+            HttpResponseMessage response = null;
+            try
+            {
+                response = await SendAsync(uri, cancellationToken);
+                var body = await response.Content.ReadAsStringAsync();
+                return (response, body);
+            }
+            catch (Exception exception) when (IsTransportFailure(exception, cancellationToken))
+            {
+                response?.Dispose();
+                throw new WishListExportException(
+                    ExportResultCode.MasterDataError,
+                    $"Master Data {stage} request failed.",
+                    exception);
+            }
+        }
+
+        private static bool IsTransportFailure(Exception exception, CancellationToken cancellationToken)
+        {
+            return exception is HttpRequestException
+                || exception is IOException
+                || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested);
         }
 
         private async Task<HttpResponseMessage> SendAsync(Uri uri, CancellationToken cancellationToken)

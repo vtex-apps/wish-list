@@ -94,5 +94,33 @@ namespace WishList.Tests.Api
                 value => value.ExportAllWishListsPaged(It.IsAny<int>(), It.IsAny<CancellationToken>()),
                 Times.Never);
         }
+
+        [Fact]
+        public async Task ExportFailureReportsStructuredError()
+        {
+            var service = AuthorizedService();
+            service.Setup(value => value.ExportAllWishLists(It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new WishListExportException(ExportResultCode.MasterDataError, "down"));
+
+            var result = await Run(service, "query { exportList { id } }");
+
+            var error = Assert.Single(result.Errors);
+            Assert.Equal("EXPORT_MASTERDATA_ERROR", error.Code);
+            Assert.Equal(true, error.Data["retryable"]);
+        }
+
+        [Fact]
+        public async Task PagedExportFailureReportsStructuredError()
+        {
+            var service = AuthorizedService();
+            service.Setup(value => value.ExportAllWishListsPaged(1, It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new WishListExportException(ExportResultCode.InvalidResponse, "bad"));
+
+            var result = await Run(service, "query { exportListPaged(pageList: 1) { id } }");
+
+            var error = Assert.Single(result.Errors);
+            Assert.Equal("EXPORT_INVALID_RESPONSE", error.Code);
+            Assert.Equal(false, error.Data["retryable"]);
+        }
     }
 }

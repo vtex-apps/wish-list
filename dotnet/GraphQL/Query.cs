@@ -310,13 +310,9 @@ namespace WishList.GraphQL
                          WishListsWrapper wishListsWrapper = await wishListService.ExportAllWishLists(context.CancellationToken);
                          return wishListsWrapper.WishLists;
                      }
-                     catch (ExportBusyException)
+                     catch (WishListExportException exception)
                      {
-                         context.Errors.Add(new ExecutionError("Another export is already running on this instance.")
-                         {
-                             Code = "EXPORT_IN_PROGRESS"
-                         });
-
+                         context.Errors.Add(ExportError(exception));
                          return null;
                      }
                  }
@@ -356,17 +352,21 @@ namespace WishList.GraphQL
                          WishListsWrapper wishListsWrapper = await wishListService.ExportAllWishListsPaged(pageList, context.CancellationToken);
                          return wishListsWrapper.WishLists;
                      }
-                     catch (ExportBusyException)
+                     catch (WishListExportException exception)
                      {
-                         context.Errors.Add(new ExecutionError("Another export is already running on this instance.")
-                         {
-                             Code = "EXPORT_IN_PROGRESS"
-                         });
-
+                         context.Errors.Add(ExportError(exception));
                          return null;
                      }
                  }
              );
+        }
+
+        private static ExecutionError ExportError(WishListExportException exception)
+        {
+            var contract = ExportErrorContract.From(exception);
+            var error = new ExecutionError(contract.Message) { Code = contract.Code };
+            error.Data["retryable"] = contract.Retryable;
+            return error;
         }
     }
 }

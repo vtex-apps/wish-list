@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Bound the memory used by list exports (`/_v/wishlist/export-lists`, `exportList`, `exportListPaged`), which caused OOM restarts: read Master Data in streamed batches without keeping intermediate copies, stop `exportListPaged` once the requested page is filled, and keep the scroll token per request instead of in a static field shared across requests and accounts.
 - Allow only one export per process; a concurrent export gets `429` with `Retry-After` (REST) or `EXPORT_IN_PROGRESS` (GraphQL).
 - Propagate request cancellation to the export and stop when Master Data repeats a page.
+- **Breaking behaviour:** an export that fails in Master Data no longer returns `200` with partial lists (when an item could not be read) or a generic `500`. REST answers `502` with `code` (`EXPORT_MASTERDATA_ERROR`, `EXPORT_INVALID_RESPONSE` or `EXPORT_NO_PROGRESS`), `message` and `retryable`; GraphQL returns the same `code` with `retryable` in the error data. Network failures and Master Data timeouts are reported as `EXPORT_MASTERDATA_ERROR`.
 
 ### Added
 

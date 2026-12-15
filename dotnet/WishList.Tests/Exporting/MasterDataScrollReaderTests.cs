@@ -233,5 +233,77 @@ namespace WishList.Tests.Exporting
             started.Session.Accept(next);
             Assert.Equal(2, started.Session.PagesRead);
         }
+
+        private sealed class ThrowingHttpMessageHandler : HttpMessageHandler
+        {
+            private readonly Exception _exception;
+
+            public ThrowingHttpMessageHandler(Exception exception)
+            {
+                _exception = exception;
+            }
+
+            protected override Task<HttpResponseMessage> SendAsync(
+                HttpRequestMessage request,
+                CancellationToken cancellationToken)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return Task.FromException<HttpResponseMessage>(_exception);
+            }
+        }
+
+        private static MasterDataScrollReader CreateThrowingReader(Exception exception)
+        {
+            var client = new HttpClient(new ThrowingHttpMessageHandler(exception));
+            var factory = new Mock<IHttpClientFactory>();
+            factory.Setup(value => value.CreateClient(It.IsAny<string>())).Returns(client);
+            var httpContext = new DefaultHttpContext();
+            httpContext.Request.Headers[WishListConstants.VTEX_ACCOUNT_HEADER_NAME] = "store";
+            return new MasterDataScrollReader(factory.Object, new HttpContextAccessor { HttpContext = httpContext });
+        }
+
+        public static System.Collections.Generic.IEnumerable<object[]> TransportFailures()
+        {
+            yield return new object[] { new HttpRequestException("connection refused") };
+            yield return new object[] { new System.IO.IOException("connection reset") };
+            yield return new object[] { new TaskCanceledException("HttpClient timeout") };
+        }
+
+        [Theory]
+        [MemberData(nameof(TransportFailures))]
+        public async Task TransportFailureOnStartBecomesMasterDataError(Exception failure)
+        {
+            var reader = CreateThrowingReader(failure);
+
+            var thrown = await Assert.ThrowsAsync<WishListExportException>(
+                () => reader.StartAsync(CancellationToken.None));
+
+            Assert.Equal(ExportResultCode.MasterDataError, thrown.ResultCode);
+            Assert.Same(failure, thrown.InnerException);
+        }
+
+        [Fact]
+        public async Task TransportFailureOnNextPageBecomesMasterDataError()
+        {
+            var reader = CreateThrowingReader(new HttpRequestException("connection refused"));
+
+            var thrown = await Assert.ThrowsAsync<WishListExportException>(
+                () => reader.ReadNextAsync(new ScrollSession("token"), CancellationToken.None));
+
+            Assert.Equal(ExportResultCode.MasterDataError, thrown.ResultCode);
+        }
+
+        [Fact]
+        public async Task CancelledRequestIsNotWrapped()
+        {
+            var reader = CreateThrowingReader(new HttpRequestException("unused"));
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+
+            var thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => reader.StartAsync(cts.Token));
+
+            Assert.IsNotType<WishListExportException>(thrown);
+        }
     }
 }

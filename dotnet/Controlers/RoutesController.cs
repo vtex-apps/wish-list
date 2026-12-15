@@ -40,14 +40,19 @@
                 WishListsWrapper wishListsWrapper = await _wishListRepository.GetAllLists(HttpContext.RequestAborted);
                 return Json(wishListsWrapper);
             }
-            catch (ExportBusyException)
+            catch (WishListExportException exception)
             {
-                Response.Headers["Retry-After"] = "5";
-                return StatusCode(StatusCodes.Status429TooManyRequests, new
+                var error = ExportErrorContract.From(exception);
+                if (exception is ExportBusyException)
                 {
-                    code = "EXPORT_IN_PROGRESS",
-                    message = "Another export is already running on this instance.",
-                    retryable = true
+                    Response.Headers["Retry-After"] = "5";
+                }
+
+                return StatusCode(error.StatusCode, new
+                {
+                    code = error.Code,
+                    message = error.Message,
+                    retryable = error.Retryable
                 });
             }
         }
